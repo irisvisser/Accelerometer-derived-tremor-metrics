@@ -1,0 +1,855 @@
+---
+title: "Tremor analysis"
+author: "Iris"
+date: "2026-01-09"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r Libraries, include=FALSE}
+library(htmltools)
+library(openxlsx)
+library(ggplot2)
+library(ggsignif)
+library(patchwork)  
+library(table1)
+library(viridis)
+library(ggpubr)
+library(corrplot)
+library(dplyr)
+library(tidyr) 
+library(pROC)
+library(car)
+library(rpart)
+library(rpart.plot)
+library(caret)
+library(Hmisc)
+library(rstatix)
+library(stringr)
+library(coin)
+
+# Set working directory
+setwd("P:\\3011164.01\\Iris") 
+```
+
+```{r Load data}
+rm(list = ls())
+Data_Donders <- read.xlsx("P:\\3011164.01\\Iris\\TremorCharacteristics_Donders.xlsx") 
+Data_Paris <- read.xlsx("P:\\3011164.01\\Iris\\TremorCharacteristics_Paris.xlsx")
+Data_BAT <- read.xlsx("P:\\3011164.01\\Iris\\TremorCharacteristics_BAT.xlsx")
+Data_RET_posture <- read.xlsx("P:\\3011164.01\\Iris\\TremorCharacteristics_RET_posture.xlsx")
+Data_RET_rest <- read.xlsx("P:\\3011164.01\\Iris\\TremorCharacteristics_RET_rest.xlsx")
+Data_MINDPD_posture <- read.xlsx("P:\\3011164.01\\Iris\\TremorCharacteristics_MINDPD_posture.xlsx")
+Data_MINDPD_rest <- read.xlsx("P:\\3011164.01\\Iris\\TremorCharacteristics_MINDPD_rest.xlsx")
+
+Data_RET_posture_extra <- read.xlsx("P:\\3011164.01\\Iris\\TremorCharacteristics_RET_posture_extra.xlsx")
+Data_RET_rest_extra <- read.xlsx("P:\\3011164.01\\Iris\\TremorCharacteristics_RET_rest_extra.xlsx")
+Data_MINDPD_posture_extra <- read.xlsx("P:\\3011164.01\\Iris\\TremorCharacteristics_MINDPD_posture_extra.xlsx")
+Data_MINDPD_rest_extra <- read.xlsx("P:\\3011164.01\\Iris\\TremorCharacteristics_MINDPD_rest_extra.xlsx")
+
+Data <- rbind(Data_Donders,Data_Paris,Data_BAT,Data_RET_posture,Data_MINDPD_posture)
+Data$cohort <- factor(Data$cohort, levels = c("Donders", "Paris","BAT","RET","MINDPD"))
+Data$diagnosis <- factor(Data$diagnosis, levels = c("DT", "TAWD", "ET","PD"))
+Data$group <- factor(Data$group, levels = c("DTS", "ETS","PD"))
+Data$TRS_A <- as.numeric(as.character(Data$TRS_A))
+Data$TRS_B <- as.numeric(as.character(Data$TRS_B))
+Data$TRS_C <- as.numeric(as.character(Data$TRS_C))
+Data$TRS <- Data$TRS_A + Data$TRS_B + Data$TRS_C
+```
+
+```{r Q-Q plots}
+diagnoses <- c("DT", "TAWD", "ET", "PD")
+vars <- list(
+  age = list(col = "age", label = "Age", file = "age.png"),
+  disease_duration = list(col = "disease_duration", label = "Disease duration", file = "disease duration.png"),
+  log_peak_power = list(col = "log.peak.power", label = "Log peak power", file = "QQ_log_peak_power.png"),
+  peak_freq = list(col = "peak_freq", label = "Peak freq", file = "QQ_peak_freq.png"),
+  FWHM = list(col = "FWHM", label = "FWHM", file = "QQ_FWHM.png"),
+  TSI = list(col = "TSI", label = "TSI", file = "QQ_TSI.png"),
+  HR = list(col = "HR", label = "Harmonic ratio", file = "QQ_Harmonic_ratio.png"),
+  CVIPI = list(col = "CVIPI", label = "CVIPI", file = "QQ_CVIPI.png"),
+  SFR = list(col = "SFR", label = "SFR", file = "QQ_SFR.png"))
+
+base_path <- "P:\\3011164.01\\Iris\\Statistics\\"
+for (v in vars) {
+  png(paste0(base_path, v$file), width = 2000)
+  par(mfrow = c(2,2))
+  for (d in diagnoses) {
+    values <- Data[[v$col]][Data$diagnosis == d]
+    qqnorm(values, main = d)
+    qqline(values, col = "red")}
+  mtext(v$label, side = 3, line = -2, outer = TRUE)
+  dev.off()}
+
+diagnoses <- c("DT", "TAWD", "ET")
+vars <- list(
+  TRS = list(col = "TRS", label = "TRS", file = "TRS.png"),
+  TRS_A = list(col = "TRS_A", label = "TRS A", file = "TRS_A.png"),
+  TRS_B = list(col = "TRS_B", label = "TRS B", file = "TRS_B.png"),
+  TRS_C = list(col = "TRS_C", label = "TRS C", file = "TRS_C.png"))
+
+for (v in vars) {
+  png(paste0(base_path, v$file), width = 2000)
+  par(mfrow = c(3,1))
+  for (d in diagnoses) {
+    values <- Data[[v$col]][Data$diagnosis == d]
+    qqnorm(values, main = d)
+    qqline(values, col = "red")}
+  mtext(v$label, side = 3, line = -2, outer = TRUE)
+  dev.off()}
+
+```
+
+```{r Demographics}
+# Create table 1
+table1(~ age + factor(sex) + disease_duration + TRS + TRS_A + TRS_B + TRS_C + BFM_total + UPDRS_rest + UPDRS_postural + UPDRS_rigidity + cohort | diagnosis, 
+       data = Data, 
+       overall = c(right = "Total"),
+       render.continuous = c(.="Median [Q1-Q3]"),
+       render.missing = NULL)
+
+# Test continuous differences in demographics across diagnoses 
+cont_vars <- c("age", "disease_duration", "TRS", "TRS_A", "TRS_B", "TRS_C", "BFM_total")
+pvals_cont <- numeric(length(cont_vars))
+for (i in seq_along(cont_vars)) {
+  test <- kruskal.test(as.formula(paste(cont_vars[i], "~ diagnosis")), data = Data)
+  pvals_cont[i] <- test$p.value
+}
+results_dem <- data.frame(Variable = cont_vars, p_value = pvals_cont)
+results_dem$p_value <- formatC(results_dem$p_value, format = "f", digits = 3)
+print(results_dem, row.names = FALSE)
+
+fisher.test(Data$sex, Data$diagnosis) # Differences in categorical data (sex)
+
+# Post-hoc tests
+pairwise.wilcox.test(Data$disease_duration, Data$diagnosis, paired = FALSE)
+valid <- !is.na(Data$TRS_A) # Ignore PD
+pairwise.wilcox.test(Data$TRS_A[valid], Data$diagnosis[valid], paired = FALSE)
+valid <- !is.na(Data$BFM_total) # Ignore PD
+pairwise.wilcox.test(Data$BFM_total[valid], Data$diagnosis[valid], paired = FALSE)
+```
+
+```{r Fig 2 Boxplots}
+box_layer <- geom_boxplot(width = 0.5, outlier.shape = NA, color = "black") # Settings for boxplot
+jitter_layer <- geom_jitter(aes(color = diagnosis), width = 0.1, size = 1.2, alpha = 0.7) # Settings for jitter (raw data points)
+fill_scale <- scale_fill_viridis(discrete = TRUE, option = "rocket", alpha = 0.6) # Settings for boxplot colours
+color_scale <- scale_color_viridis(discrete = TRUE, option = "rocket", begin = 0, end = 0.8) # Settings for jitter colours
+
+Plot_PP <- 
+  ggplot(Data, aes(diagnosis, log.peak.power, fill = diagnosis, color = diagnosis)) +
+  box_layer + jitter_layer + fill_scale + color_scale + 
+  labs(y = expression(log[10] * " power [" * (m/s^2)^2 / Hz * "]"), title = "Peak power")
+
+Plot_PF <- 
+  ggplot(Data, aes(diagnosis, peak_freq, fill = diagnosis, color = diagnosis)) +
+  box_layer + jitter_layer + fill_scale + color_scale + 
+  labs(y = "Freq [Hz]", title = "Peak frequency") 
+
+maxval <- 0.90
+dd <- Data %>% 
+  filter(FWHM>maxval) %>% 
+  group_by(diagnosis) %>% 
+  summarise(outlier_txt = paste(sort(round(FWHM,2)),collapse=","))
+dd["yval"] = maxval
+Plot_FWHM <- 
+  ggplot(Data, aes(diagnosis, FWHM, fill = diagnosis, color = diagnosis)) +
+  box_layer + jitter_layer + fill_scale + color_scale + 
+  labs(y = "FWHM [Hz]", title = "Full width at half maximum") +
+  scale_y_continuous(limits=c(min(Data$FWHM),maxval))+
+  geom_text(
+    data = dd,
+    aes(x = diagnosis, y = yval, label = outlier_txt), 
+    color = "grey50",
+    inherit.aes = FALSE,
+    size = 2) +
+  geom_segment(
+    data = dd,
+    aes(x = diagnosis, xend = diagnosis, y = yval*0.9, yend = yval*0.95), 
+    color = "grey50",
+    arrow = arrow(length = unit(0.1,"cm")))
+
+maxval <- 0.25
+dd <- Data %>% 
+  filter(HR>maxval) %>% 
+  group_by(diagnosis) %>% 
+  summarise(outlier_txt = paste(sort(round(HR,2)),collapse=","))
+dd["yval"] = maxval
+Plot_HR <- 
+  ggplot(Data, aes(diagnosis, HR, fill = diagnosis, color = diagnosis)) +
+  box_layer + jitter_layer + fill_scale + color_scale + 
+  labs(y = "HR", title = "Harmonic ratio") + 
+  scale_y_continuous(limits=c(min(Data$HR),maxval))+
+  geom_text(
+    data = dd,
+    aes(x = diagnosis, y = yval, label = outlier_txt), 
+    color = "grey50",
+    size = 2) +
+  geom_segment(
+    data = dd,
+    aes(x = diagnosis, xend = diagnosis, y = yval*0.9, yend = yval*0.93), 
+    color = "grey50",
+    arrow = arrow(length = unit(0.1,"cm"))) + 
+  geom_signif(
+    comparisons = list(c("DT", "PD"), c("TAWD", "PD"), c("ET", "PD")), 
+    annotations = c("*","*","*"),
+    manual = FALSE, 
+    tip_length = 0,
+    y_position = c(0.12, 0.145, 0.17),
+    textsize = 4,
+    color = "black") 
+
+maxval = 1.6
+dd <- Data %>% 
+  filter(TSI>maxval) %>% 
+  group_by(diagnosis) %>% 
+  summarise(outlier_txt = paste(sort(round(TSI,2)),collapse=","))
+dd["yval"] = maxval
+Plot_TSI <- 
+  ggplot(Data, aes(diagnosis, TSI, fill = diagnosis, color = diagnosis)) +
+  box_layer + jitter_layer + fill_scale + color_scale + 
+  labs(y = "TSI [Hz]", title = "Tremor stability index") +
+  scale_y_continuous(limits=c(min(Data$TSI),maxval))+
+  geom_text(
+    data = dd,
+    aes(x = diagnosis, y = yval, label = outlier_txt), 
+    color = "grey50",
+    inherit.aes = FALSE,
+    size = 2) +
+  geom_segment(
+    data = dd,
+    aes(x = diagnosis, xend = diagnosis, y = yval*0.9, yend = yval*0.95), 
+    color = "grey50",
+    arrow = arrow(length = unit(0.1,"cm")))
+
+Plot_CVIPI <- 
+  ggplot(Data, aes(diagnosis, CVIPI, fill = diagnosis, color = diagnosis)) +
+  box_layer + jitter_layer + fill_scale + color_scale + 
+  labs(y = "CVIPI", title = "CV interpeak intervals")
+
+maxval = 3.2
+dd <- Data %>% 
+  filter(SFR>maxval) %>% 
+  group_by(diagnosis) %>% 
+  summarise(outlier_txt = paste(sort(round(SFR,2)),collapse=","))
+dd["yval"] = maxval
+Plot_SFR <- 
+  ggplot(Data, aes(diagnosis, SFR, fill = diagnosis, color = diagnosis)) +
+  box_layer + jitter_layer + fill_scale + color_scale + 
+  labs(y = "SFR", title = "Slope-fold ratio") +
+  scale_y_continuous(limits=c(min(Data$SFR),maxval)) +
+  geom_text(
+    data = dd,
+    aes(x = diagnosis, y = yval, label = outlier_txt), 
+    color = "grey50",
+    inherit.aes = FALSE,
+    size = 2) +
+  geom_segment(
+    data = dd,
+    aes(x = diagnosis, xend = diagnosis, y = yval*0.9, yend = yval*0.95), 
+    color = "grey50",
+    arrow = arrow(length = unit(0.1,"cm")))
+
+maxval <- 1.2
+dd <- Data %>% 
+  filter(ASI>maxval) %>% 
+  group_by(diagnosis) %>% 
+  summarise(outlier_txt = paste(sort(round(ASI,2)),collapse=","))
+dd["yval"] = maxval
+Plot_ASI <- 
+  ggplot(Data, aes(diagnosis, ASI, fill = diagnosis, color = diagnosis)) +
+  box_layer + jitter_layer + fill_scale + color_scale + 
+  labs(y = "ASI", title = "Amplitude stability index")+
+  scale_y_continuous(limits=c(min(Data$ASI),maxval))+
+  geom_text(
+    data = dd,
+    aes(x = diagnosis, y = yval, label = outlier_txt), 
+    color = "grey50",
+    #inherit.aes = FALSE,
+    size = 2) +
+  geom_segment(
+    data = dd,
+    aes(x = diagnosis, xend = diagnosis, y = yval*0.9, yend = yval*0.95), 
+    color = "grey50",
+    arrow = arrow(length = unit(0.1,"cm")))
+
+Plot_total <- 
+  (Plot_PP + Plot_PF + Plot_FWHM + Plot_HR + Plot_TSI + Plot_CVIPI + Plot_SFR + Plot_ASI) + 
+  plot_layout(ncol = 2, guides = "collect") & #+ 
+  plot_annotation(tag_levels = "A") &
+  theme_classic() &
+  theme(
+    axis.text = element_text(size = 12),
+    axis.title = element_text(size = 12),
+    axis.title.x = element_blank(),   
+    axis.text.x  = element_blank(),   
+    axis.ticks.x = element_blank(), 
+    legend.title = element_text(size = 14, face = "bold",),  
+    legend.text  = element_text(size = 14),  
+    plot.title = element_text(size = 14, face = "bold", hjust = 0.5),
+    plot.tag = element_text(size = 14))
+
+ggsave("P:\\3011164.01\\Iris\\Statistics\\Boxplots.png", 
+       plot = Plot_total,
+       width = 21, #29.7,
+       height = 30,
+       units = "cm",
+       dpi = 300) 
+```
+
+```{r Fig S1 Supplement}
+# Supplementary Figure S1
+Plot_UMHP <- 
+  ggplot(Data, aes(diagnosis, MHP_uncorr, fill = diagnosis, color = diagnosis)) +
+  box_layer + jitter_layer + fill_scale + color_scale + 
+  labs(y = expression(log[10] * " power [" * (m/s^2)^2 / Hz * "]"), title = "Mean harmonic power") 
+
+maxval <- 0.15
+dd <- Data %>% 
+  filter(MHP>maxval) %>% 
+  group_by(diagnosis) %>% 
+  summarise(outlier_txt = paste(sort(round(MHP,2)),collapse=","))
+dd["yval"] = maxval
+Plot_NMHP <- 
+  ggplot(Data, aes(diagnosis, MHP, fill = diagnosis, color = diagnosis)) +
+  box_layer + jitter_layer + fill_scale + color_scale + 
+  labs(y = "NMHP", title = "Normalized mean harmonic power") + 
+  scale_y_continuous(limits=c(min(Data$MHP),maxval))+
+  geom_text(
+    data = dd,
+    aes(x = diagnosis, y = yval, label = outlier_txt), 
+    color = "grey50",
+    size = 2) +
+  geom_segment(
+    data = dd,
+    aes(x = diagnosis, xend = diagnosis, y = yval*0.9, yend = yval*0.93), 
+    color = "grey50",
+    arrow = arrow(length = unit(0.1,"cm"))) + 
+  geom_signif(
+    comparisons = list(c("DT", "PD"), c("TAWD", "PD"), c("ET", "PD")), 
+    annotations = c("*","*","*"),
+    manual = FALSE, 
+    tip_length = 0,
+    y_position = c(0.085, 0.10, 0.115),
+    textsize = 4,
+    color = "black")
+
+Plot_SFR_peak_channel <- 
+  ggplot(Data, aes(diagnosis, SFR_peak_channel, fill = diagnosis, color = diagnosis)) +
+  box_layer + jitter_layer + fill_scale + color_scale + 
+  labs(y = "SFR", title = "Slope-fold ratio peak channel") 
+
+Plot_total <- 
+  (Plot_UMHP + Plot_NMHP + Plot_SFR_peak_channel) + 
+  plot_layout(ncol = 2, guides = "collect") & #+ 
+  plot_annotation(tag_levels = "A") &
+  theme_classic() &
+  theme(
+    axis.text = element_text(size = 12),
+    axis.title = element_text(size = 12),
+    axis.title.x = element_blank(),   
+    axis.text.x  = element_blank(),   
+    axis.ticks.x = element_blank(), 
+    legend.title = element_text(size = 14, face = "bold",),  
+    legend.text  = element_text(size = 14),  
+    plot.title = element_text(size = 10, face = "bold", hjust = 0.5),
+    plot.tag = element_text(size = 14))
+
+ggsave("P:\\3011164.01\\Iris\\Statistics\\Boxplots_Supplement.png", 
+       plot = Plot_total,
+       width = 21,
+       height = 16,
+       units = "cm",
+       dpi = 300) 
+
+```
+
+```{r Tremor metric tables and tests}
+table1(~ log.peak.power + peak_freq + FWHM + HR + MHP_uncorr + MHP + TSI + CVIPI + SFR + SFR_peak_channel + ASI | diagnosis, 
+       data = Data, 
+       overall = FALSE,
+       render.continuous = c(.="Median [Q1-Q3]"))
+
+# Kruskal-Wallis tests with FDR correction
+vars <- c("log.peak.power", "peak_freq", "FWHM","HR","MHP_uncorr","MHP","TSI", "CVIPI", "SFR","SFR_peak_channel","ASI")
+pvals <- numeric(length(vars))
+for (i in seq_along(vars)) {
+  test <- kruskal.test(as.formula(paste(vars[i], "~ diagnosis")), data = Data)
+  pvals[i] <- test$p.value
+}
+pvals_fdr <- p.adjust(pvals, method = "fdr")
+results <- data.frame(Variable = vars, p_value = pvals, p_value_FDR = pvals_fdr)
+results$p_value <- formatC(results$p_value, format = "f", digits = 3)
+results$p_value_FDR <- formatC(results$p_value_FDR, format = "f", digits = 3)
+print(results, row.names = FALSE)
+
+# Post-hoc Mann-Whitney U tests
+Data %>% 
+  pairwise_wilcox_test(HR ~ diagnosis, p.adjust.method = "fdr")
+Data %>%
+  wilcox_effsize(HR ~ diagnosis)
+
+Data %>% 
+  pairwise_wilcox_test(MHP ~ diagnosis, p.adjust.method = "fdr")
+Data %>%
+  wilcox_effsize(MHP ~ diagnosis)
+
+```
+
+```{r Correlation matrix}
+Data_filt <- Data[,c("log.peak.power","peak_freq","FWHM","HR","TSI","CVIPI", "SFR","ASI")]
+Cor <- rcorr(as.matrix(Data_filt), type = "spearman")
+colnames(Cor$r)[1:8] <- c("Peak power", "Peak frequency","Full width at half maximum","Harmonic ratio","Tremor stability index", "CV interpeak intervals","Slope-fold ratio", "Amplitude stability index")
+rownames(Cor$r)[1:8] <- c("Peak power", "Peak frequency","Full width at half maximum","Harmonic ratio","Tremor stability index", "CV interpeak intervals","Slope-fold ratio", "Amplitude stability index")
+diag(Cor$P) <- 0
+p_adj <- matrix(p.adjust(Cor$P, method = "BH"), nrow = nrow(Cor$P), dimnames = dimnames(Cor$P))
+
+png("P:/3011164.01/Iris/Statistics/Crosscorrelations.png", width = 20, height = 20, units = "cm", res = 300)
+corrplot(Cor$r, 
+         type = "upper", # Hide lower half
+         method = "color", # Squares
+         p.mat = p_adj, #Cor$P,
+         insig = 'blank', # Hide insignificant correlations
+         addCoef.col = "white", # Color of coefficients
+         tl.col = "black", # Color of variable labels
+         tl.cex = 1.2, # fontsize
+         number.cex = 0.8) 
+dev.off()
+
+# Print correlations
+print(Cor$r)
+print(p_adj)
+
+# Supplementary analyses
+cor.test(Data$HR, Data$MHP, method=c("spearman"))
+cor.test(Data$log.peak.power, Data$MHP_uncorr, method=c("spearman"))
+cor.test(Data$SFR, Data$SFR_peak_channel, method=c("spearman"))
+```
+
+```{r ROCs HR}
+# function for cross-validation
+cross_validate_logistic_regression <- function(Data, target, k) {
+  set.seed(123)                        # For reproducible results
+  train_control <- trainControl(
+    method = "cv",                     # Cross-validation
+    number = k,                        # Number of folds
+    classProbs = TRUE,                 # needed for ROC
+    summaryFunction = twoClassSummary, # compute ROC, Sens, Spec
+    savePredictions = "final")        # Save predictions 
+  model <- train(as.formula(paste(target, "~ HR")),
+                 data = Data,
+                 method = "glm",
+                 family = binomial,
+                 metric = "ROC",       # optimize based on ROC
+                 trControl = train_control)
+return(model)}
+
+# PD vs DT
+Data_filt <- Data[Data$diagnosis %in% c ("PD","DT"),]                         # Include only 2 diagnoses
+Data_filt$diagnosis <- droplevels(Data_filt$diagnosis)                        # Drop other diagnoses from variable
+Data_filt$diagnosis <- relevel(Data_filt$diagnosis, ref = "PD")               # Use PD as primary
+cv_model <- cross_validate_logistic_regression(Data_filt, "diagnosis", 5)     # Fit model
+print(cv_model)
+ROC <- roc(response = cv_model$pred$obs, predictor = cv_model$pred$PD)    # Get ROC object
+auc <- auc(ROC)
+ci_obj <- ci.se(ROC, specificities = seq(0, 1, l = 100))
+ci_df <- data.frame(specificity = as.numeric(rownames(ci_obj)), sens_low  = ci_obj[, 1], sens_mid  = ci_obj[, 2], sens_high = ci_obj[, 3])
+print(auc(ROC))
+print(ci.auc(ROC))
+
+ROC_DT_HR <- 
+  ggroc(ROC, legacy.axes = TRUE, size = 1.2) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "grey70", size = 0.6) + 
+  geom_ribbon(data = ci_df, aes(x = 1 - specificity, ymin = sens_low, ymax = sens_high), inherit.aes = FALSE, fill = "grey70", alpha = 0.3) +
+  labs(title = "PD vs DT", x = "1 - Specificity", y = "Sensitivity") 
+
+# PD vs TAWD
+Data_filt <- Data[Data$diagnosis %in% c ("PD","TAWD"),]                       # Include only 2 diagnoses
+Data_filt$diagnosis <- droplevels(Data_filt$diagnosis)                        # Drop other diagnoses from variable
+Data_filt$diagnosis <- relevel(Data_filt$diagnosis, ref = "PD")               # Use PD as primary
+cv_model <- cross_validate_logistic_regression(Data_filt, "diagnosis", 5)     # Fit model
+print(cv_model)
+ROC <- roc(response = cv_model$pred$obs, predictor = cv_model$pred$PD)    # Get ROC object
+auc <- auc(ROC)
+ci_obj <- ci.se(ROC, specificities = seq(0, 1, l = 100))
+ci_df <- data.frame(specificity = as.numeric(rownames(ci_obj)), sens_low  = ci_obj[, 1], sens_mid  = ci_obj[, 2], sens_high = ci_obj[, 3])
+print(auc(ROC))
+print(ci.auc(ROC))
+
+ROC_TAWD_HR <- 
+  ggroc(ROC, legacy.axes = TRUE, size = 1.2) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "grey70", size = 0.6)  +
+  geom_ribbon(data = ci_df, aes(x = 1 - specificity, ymin = sens_low, ymax = sens_high), inherit.aes = FALSE, fill = "grey70", alpha = 0.3) +
+  labs(title = "PD vs TAWD", x = "1 - Specificity", y = "Sensitivity") 
+
+# PD vs ET
+Data_filt <- Data[Data$diagnosis %in% c ("PD","ET"),]                         # Include only 2 diagnoses
+Data_filt$diagnosis <- droplevels(Data_filt$diagnosis)                        # Drop other diagnoses from variable
+Data_filt$diagnosis <- relevel(Data_filt$diagnosis, ref = "PD")               # Use PD as primary
+cv_model <- cross_validate_logistic_regression(Data_filt, "diagnosis", 5)     # Fit model
+print(cv_model)
+ROC <- roc(response = cv_model$pred$obs, predictor = cv_model$pred$PD)    # Get ROC object
+auc <- auc(ROC)
+ci_obj <- ci.se(ROC, specificities = seq(0, 1, l = 100))
+ci_df <- data.frame(specificity = as.numeric(rownames(ci_obj)), sens_low  = ci_obj[, 1], sens_mid  = ci_obj[, 2], sens_high = ci_obj[, 3])
+print(auc(ROC))
+print(ci.auc(ROC))
+
+ROC_ET_HR <- 
+  ggroc(ROC, legacy.axes = TRUE, size = 1.2) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "grey70", size = 0.6)  +
+  geom_ribbon(data = ci_df, aes(x = 1 - specificity, ymin = sens_low, ymax = sens_high), inherit.aes = FALSE, fill = "grey70", alpha = 0.3) +
+  labs(title = "PD vs ET", x = "1 - Specificity", y = "Sensitivity") 
+
+Plot_total <- 
+  (ROC_DT_HR + ROC_TAWD_HR + ROC_ET_HR ) + 
+  plot_layout(ncol = 3, guides = "collect") & #+ 
+  plot_annotation(tag_levels = "A") &
+  theme_classic() &
+  coord_equal(expand = FALSE, clip = "off") &
+  scale_x_continuous(expand = expansion(mult = c(0, 0.02))) &
+  theme(
+    axis.text = element_text(size = 12),
+    axis.title = element_text(size = 14),
+    plot.title = element_text(size = 14, face = "bold", hjust = 0.5),
+    plot.tag = element_text(size = 14))
+
+print(Plot_total)
+ggsave("P:\\3011164.01\\Iris\\Statistics\\ROCs_HR.png", 
+       plot = Plot_total,
+       width = 28,
+       height = 10,
+       units = "cm",
+       dpi = 300) 
+
+```
+
+```{r ROCs NMHP}
+# function for cross-validation
+cross_validate_logistic_regression <- function(Data, target, k) {
+  set.seed(123)                        # For reproducible results
+  train_control <- trainControl(
+    method = "cv",                     # Cross-validation
+    number = k,                        # Number of folds
+    classProbs = TRUE,                 # needed for ROC
+    summaryFunction = twoClassSummary, # compute ROC, Sens, Spec
+    savePredictions = "final")        # Save predictions 
+  model <- train(as.formula(paste(target, "~ MHP")),
+                 data = Data,
+                 method = "glm",
+                 family = binomial,
+                 metric = "ROC",       # optimize based on ROC
+                 trControl = train_control)
+return(model)}
+
+# PD vs DT
+Data_filt <- Data[Data$diagnosis %in% c ("PD","DT"),]                         # Include only 2 diagnoses
+Data_filt$diagnosis <- droplevels(Data_filt$diagnosis)                        # Drop other diagnoses from variable
+Data_filt$diagnosis <- relevel(Data_filt$diagnosis, ref = "PD")               # Use PD as primary
+cv_model <- cross_validate_logistic_regression(Data_filt, "diagnosis", 5)     # Fit model
+print(cv_model)
+ROC <- roc(response = cv_model$pred$obs, predictor = cv_model$pred$PD)    # Get ROC object
+auc <- auc(ROC)
+ci_obj <- ci.se(ROC, specificities = seq(0, 1, l = 100))
+ci_df <- data.frame(specificity = as.numeric(rownames(ci_obj)), sens_low  = ci_obj[, 1], sens_mid  = ci_obj[, 2], sens_high = ci_obj[, 3])
+print(auc(ROC))
+print(ci.auc(ROC))
+
+ROC_DT_NMHP <- 
+  ggroc(ROC, legacy.axes = TRUE, size = 1.2) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "grey70", size = 0.6) + 
+  geom_ribbon(data = ci_df, aes(x = 1 - specificity, ymin = sens_low, ymax = sens_high), inherit.aes = FALSE, fill = "grey70", alpha = 0.3) +
+  #geom_point(data = thres, aes(x = x, y = y), color = "#F06043FF", size = 5) +
+  labs(title = "PD vs TAWD", x = "1 - Specificity", y = "Sensitivity") 
+
+# PD vs TAWD
+Data_filt <- Data[Data$diagnosis %in% c ("PD","TAWD"),]                       # Include only 2 diagnoses
+Data_filt$diagnosis <- droplevels(Data_filt$diagnosis)                        # Drop other diagnoses from variable
+Data_filt$diagnosis <- relevel(Data_filt$diagnosis, ref = "PD")               # Use PD as primary
+cv_model <- cross_validate_logistic_regression(Data_filt, "diagnosis", 5)     # Fit model
+print(cv_model)
+ROC <- roc(response = cv_model$pred$obs, predictor = cv_model$pred$PD)    # Get ROC object
+auc <- auc(ROC)
+ci_obj <- ci.se(ROC, specificities = seq(0, 1, l = 100))
+ci_df <- data.frame(specificity = as.numeric(rownames(ci_obj)), sens_low  = ci_obj[, 1], sens_mid  = ci_obj[, 2], sens_high = ci_obj[, 3])
+print(auc(ROC))
+print(ci.auc(ROC))
+
+ROC_TAWD_NMHP <- 
+  ggroc(ROC, legacy.axes = TRUE, size = 1.2) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "grey70", size = 0.6)  +
+  geom_ribbon(data = ci_df, aes(x = 1 - specificity, ymin = sens_low, ymax = sens_high), inherit.aes = FALSE, fill = "grey70", alpha = 0.3) +
+  labs(title = "PD vs TAWD", x = "1 - Specificity", y = "Sensitivity") 
+
+# PD vs ET
+Data_filt <- Data[Data$diagnosis %in% c ("PD","ET"),]                         # Include only 2 diagnoses
+Data_filt$diagnosis <- droplevels(Data_filt$diagnosis)                        # Drop other diagnoses from variable
+Data_filt$diagnosis <- relevel(Data_filt$diagnosis, ref = "PD")               # Use PD as primary
+cv_model <- cross_validate_logistic_regression(Data_filt, "diagnosis", 5)     # Fit model
+print(cv_model)
+ROC <- roc(response = cv_model$pred$obs, predictor = cv_model$pred$PD)    # Get ROC object
+auc <- auc(ROC)
+ci_obj <- ci.se(ROC, specificities = seq(0, 1, l = 100))
+ci_df <- data.frame(specificity = as.numeric(rownames(ci_obj)), sens_low  = ci_obj[, 1], sens_mid  = ci_obj[, 2], sens_high = ci_obj[, 3])
+print(auc(ROC))
+print(ci.auc(ROC))
+
+ROC_ET_NMHP <- 
+  ggroc(ROC, legacy.axes = TRUE, size = 1.2) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "grey70", size = 0.6)  +
+  geom_ribbon(data = ci_df, aes(x = 1 - specificity, ymin = sens_low, ymax = sens_high), inherit.aes = FALSE, fill = "grey70", alpha = 0.3) +
+  labs(title = "PD vs ET", x = "1 - Specificity", y = "Sensitivity") 
+
+Plot_total <- 
+  (ROC_DT_NMHP + ROC_TAWD_NMHP + ROC_ET_NMHP ) + 
+  plot_layout(ncol = 3, guides = "collect") & #+ 
+  plot_annotation(tag_levels = "A") &
+  theme_classic() &
+  coord_equal(expand = FALSE) &
+  theme(
+    axis.text = element_text(size = 12),
+    axis.title = element_text(size = 14),
+    plot.title = element_text(size = 14, face = "bold", hjust = 0.5),
+    plot.tag = element_text(size = 14))
+
+print(Plot_total)
+ggsave("P:\\3011164.01\\Iris\\Statistics\\ROCs_NMHP.png", 
+       plot = Plot_total,
+       width = 30,
+       height = 10,
+       units = "cm",
+       dpi = 300) 
+
+```
+
+```{r PD rest vs posture}
+# Merge rest and posture data
+Data_RET_extra <- merge(Data_RET_rest_extra, Data_RET_posture_extra, by = "subject", suffixes = c("_rest", "_posture"))
+Data_MINDPD_extra <- merge(Data_MINDPD_rest_extra, Data_MINDPD_posture_extra, by = "subject", suffixes = c("_rest", "_posture"))
+# Remove subjects with noisy rest power spectra
+Data_RET_extra <- Data_RET_extra[!Data_RET_extra$subject %in% c("sub-004","sub-015", "sub-016"), ]
+Data_MINDPD_extra <- Data_MINDPD_extra[!Data_MINDPD_extra$subject %in% c("sub-021","sub-029", "sub-056"), ]
+Data_PD_extra <- rbind(Data_RET_extra,Data_MINDPD_extra) # Merge cohorts
+Check <- data.frame(
+  subject = Data_PD_extra$subject,
+  peak_freq_diff = abs(Data_PD_extra$peak_freq_posture - Data_PD_extra$peak_freq_rest))
+Data_PD_extra <- Data_PD_extra[, c("subject", "peak_freq_rest", "FWHM_rest", "HR_rest", "MHP_uncorr_rest","MHP_rest", "TSI_rest", "CVIPI_rest", "SFR_rest", "ASI_rest","max_tremor_power_rest","peak_freq_posture", "FWHM_posture", "HR_posture", "MHP_uncorr_posture", "MHP_posture", "TSI_posture", "CVIPI_posture", "SFR_posture", "ASI_posture","max_tremor_power_posture")]
+
+# Transform to long format
+vars <- c("peak_freq", "FWHM","HR","TSI", "CVIPI", "SFR", "ASI","MHP_uncorr","MHP","max_tremor_power")
+Data_long <- Data_PD_extra %>%
+  mutate(id = row_number()) %>%
+  pivot_longer(
+    cols = all_of(c(paste0(vars, "_rest"), paste0(vars, "_posture"))),
+    names_to = c("variable", "condition"),
+    names_sep = "_(?=[^_]+$)",
+    values_to = "value"
+  ) %>%
+  mutate(
+    condition = factor(condition, levels = c("rest", "posture")),
+    variable = factor(variable, 
+                      levels = vars, 
+                      labels = c("Maximal tremor power", "Peak frequency", "Full width at half maximum", "Harmonic ratio", "Tremor stability index", "CV interpeak intervals", "Slope-fold ratio", "Amplitude stability index", "Mean harmonic power","Normalized mean harmonic power")))
+
+table1(~ max_tremor_power_rest + max_tremor_power_posture + peak_freq_rest + peak_freq_posture + CVIPI_rest + CVIPI_posture, 
+       data = Data_PD_extra, 
+       render.continuous = c(.="Median [Q1-Q3]"))
+
+# Boxplot
+Plot_total_box <- ggplot(Data_long, aes(x = condition, y = value, fill = condition)) +
+  geom_boxplot(width = 0.5, alpha = 0.6, outlier.shape = NA, color = "black") +
+  geom_jitter(aes(color = condition), width = 0.1, size = 1.2, alpha = 0.7) +
+  geom_line(aes(group = id), alpha = 0.3) +  # paired lines
+  scale_fill_viridis(discrete = TRUE, option = "rocket", alpha = 0.6) + # Settings for boxplot colours
+  scale_color_viridis(discrete = TRUE, option = "rocket", begin = 0, end = 0.8) + # Settings for jitter colours
+  facet_wrap(~ variable, scales = "free", ncol = 2) +
+  labs(title = "", x = "", y = "") +
+  theme_classic() +
+  theme(
+    strip.text = element_text(size = 10, face = "bold"),
+    strip.background = element_blank(),
+    plot.title = element_text(hjust = 0.5),
+    axis.title.x = element_blank(),   
+    axis.text.x  = element_blank(),   
+    axis.ticks.x = element_blank(), 
+    legend.title = element_text(size = 14, face = "bold",),  
+    legend.text  = element_text(size = 14))
+print(Plot_total_box)
+ggsave("P:\\3011164.01\\Iris\\Statistics\\RestvsPosturePD.png",
+       plot = Plot_total_box,
+       width = 21,
+       height = 30,
+       units = "cm",
+       dpi = 300)
+
+# Paired Wilcoxon tests for each variable
+test_results <- Data_long %>%
+  ungroup() %>%   
+  group_by(variable) %>%
+  rstatix::wilcox_test(value ~ condition, paired = TRUE) %>%
+  rstatix::adjust_pvalue(method = "BH") %>%
+  rstatix::add_significance("p.adj")
+
+effsize_results <- Data_long %>%
+  ungroup() %>%
+  group_by(variable) %>%
+  rstatix::wilcox_effsize(value ~ condition, paired = TRUE)
+
+wilcox_results <- left_join(test_results, effsize_results, by = "variable")
+print(wilcox_results)
+```
+
+```{r Rigidity and harmonic ratio}
+Data_PD <- Data[Data$diagnosis %in% c ("PD"),]
+Data_PD <- Data %>%
+  filter(
+    diagnosis == "PD", UPDRS_rigidity != 4)
+Data_PD$UPDRS_rigidity <- factor(Data_PD$UPDRS_rigidity,levels = 0:4)
+
+maxval <- 0.25
+dd <- Data_PD %>% 
+  filter(HR>maxval) %>% 
+  group_by(UPDRS_rigidity) %>% 
+  summarise(outlier_txt = paste(sort(round(HR,2)),collapse=","))
+dd["yval"] = maxval
+Plot_rigidity <- 
+  ggplot(Data_PD, aes(UPDRS_rigidity, HR, fill = UPDRS_rigidity, color = UPDRS_rigidity)) +
+  geom_boxplot(width = 0.3, outlier.shape = NA, color = "black") +
+  geom_jitter(aes(color = UPDRS_rigidity), width = 0.1, size = 3, alpha = 0.7) +
+  scale_fill_viridis(discrete = TRUE, option = "rocket", alpha = 0.6) + 
+  scale_color_viridis(discrete = TRUE, option = "rocket", begin = 0, end = 0.8) +
+  labs(x = "Rigidity score", y = "Harmonic ratio", title = "") + 
+  theme_classic() +
+  theme(legend.position = "none",
+        axis.text = element_text(size = 25),
+        axis.title = element_text(size = 25)) +
+  scale_y_continuous(limits=c(min(Data$HR),maxval))+
+  geom_text(
+    data = dd,
+    aes(x = UPDRS_rigidity, y = yval, label = outlier_txt), 
+    color = "grey50",
+    size = 7) +
+  geom_segment(
+    data = dd,
+    aes(x = UPDRS_rigidity, xend = UPDRS_rigidity, y = yval*0.88, yend = yval*0.95), 
+    color = "grey50",
+    arrow = arrow(length = unit(0.3,"cm"))) 
+    
+ggsave("P:\\3011164.01\\Iris\\Statistics\\Rigidity.png",
+       plot = Plot_rigidity,
+       width = 30,
+       height = 30,
+       units = "cm",
+       dpi = 300)
+print(Plot_rigidity)
+
+kruskal.test(HR ~ UPDRS_rigidity, data = Data_PD)
+```
+
+```{r Correlation between power at peak frequency and first harmonic frequency}
+Data_RET_posture_extra <- Data_RET_posture_extra[!Data_RET_posture_extra$subject %in% c("sub-014"),]
+Data_RET_rest_extra <- Data_RET_rest_extra[!Data_RET_rest_extra$subject %in% c("sub-005","sub-016", "sub-032"),]
+Data_MINDPD_rest_extra <- Data_MINDPD_rest_extra[!Data_MINDPD_rest_extra$subject %in% c("sub-021"),]
+Data_extra_posture <- rbind(Data_RET_posture_extra,Data_MINDPD_posture_extra)
+Data_extra_rest <- rbind(Data_RET_rest_extra,Data_MINDPD_rest_extra)
+
+median(Data_extra_posture$corr_power, na.rm = TRUE)
+quantile(Data_extra_posture$corr_power, probs = c(0.25, 0.75), na.rm = TRUE)
+median(Data_extra_rest$corr_power, na.rm = TRUE)
+quantile(Data_extra_rest$corr_power, probs = c(0.25, 0.75), na.rm = TRUE)
+
+```
+
+```{r Sanity check: Correlation tremor severity and power}
+Data_filt <- Data[Data$diagnosis != "PD",]
+
+Corr_A <- 
+  ggplot(data = Data_filt, mapping = aes(x = TRS_A, y = log.peak.power, fill = diagnosis)) +
+  geom_point(shape = 21, color = "white", size = 2) +
+  geom_smooth(method = "lm", se = TRUE, color = "black", aes(group = 1)) +
+  labs(y = "Log peak power")  
+  
+Corr_B <-
+  ggplot(data = Data_filt, mapping = aes(x = TRS_B, y = log.peak.power, fill = diagnosis)) +
+  geom_point(shape = 21, color = "white", size = 2) +
+  geom_smooth(method = "lm", se = TRUE, color = "black", aes(group = 1)) +
+  labs(y = "Log peak power")  
+
+Corr_C <-
+  ggplot(data = Data_filt, mapping = aes(x = TRS_C, y = log.peak.power, fill = diagnosis)) +
+  geom_point(shape = 21, color = "white", size = 2) +
+  geom_smooth(method = "lm", se = TRUE, color = "black", aes(group = 1)) +
+  labs(y = "Log peak power") 
+
+Corr_total <- 
+  (Corr_A + Corr_B + Corr_C) + 
+  plot_layout(ncol = 3, guides = "collect") + 
+  plot_annotation(tag_levels = "A") &
+  theme_classic() 
+print(Corr_total)
+
+cor.test(Data_filt$TRS_A, Data_filt$log.peak.power, method=c("spearman"))
+cor.test(Data_filt$TRS_B, Data_filt$log.peak.power, method=c("spearman"))
+cor.test(Data_filt$TRS_C, Data_filt$log.peak.power, method=c("spearman"))
+
+ggsave("P:\\3011164.01\\Iris\\Statistics\\Correlations.png", 
+       plot = Corr_total,
+       width = 21,
+       height = 8,
+       units = "cm",
+       dpi = 300)    
+```
+
+```{r HR plot for presentations}
+box_layer <- geom_boxplot(width = 0.4, outlier.shape = NA, color = "black") # Settings for boxplot
+jitter_layer <- geom_jitter(aes(color = diagnosis), width = 0.1, size = 3, alpha = 0.7) # Settings for jitter (raw data points)
+fill_scale <- scale_fill_viridis(discrete = TRUE, option = "F", alpha = 0.6) # Settings for boxplot colours
+color_scale <- scale_color_viridis(discrete = TRUE, option = "F", begin = 0, end = 0.8) # Settings for jitter colours
+
+maxval <- 0.25
+dd <- Data %>% 
+  filter(HR>maxval) %>% 
+  group_by(diagnosis) %>% 
+  summarise(outlier_txt = str_wrap(paste(sort(round(HR,2)), collapse = ", "),width = 20))
+  #summarise(outlier_txt = paste(sort(round(HR,2)),collapse=","))
+dd["yval"] = maxval
+Plot_HR <- 
+  ggplot(Data, aes(diagnosis, HR, fill = diagnosis, color = diagnosis)) +
+  box_layer + jitter_layer + fill_scale + color_scale + 
+  labs(y = "HR") + 
+  scale_y_continuous(limits=c(min(Data$HR),maxval))+
+  geom_text(
+    data = dd,
+    aes(x = diagnosis, y = yval, label = outlier_txt), 
+    color = "grey50",
+    size = 5) +
+  geom_segment(
+    data = dd,
+    aes(x = diagnosis, xend = diagnosis, y = yval*0.9, yend = yval*0.93), 
+    color = "grey50",
+    arrow = arrow(length = unit(0.1,"cm"))) + 
+  geom_signif(
+    comparisons = list(c("DT", "PD"), c("TAWD", "PD"), c("ET", "PD")), 
+    annotations = c("*","*","*"),
+    manual = FALSE, 
+    tip_length = 0,
+    y_position = c(0.14, 0.16, 0.18),
+    textsize = 7,
+    color = "black") + 
+  theme_classic() +
+  theme(
+    axis.text = element_text(size = 25),
+    axis.title = element_text(size = 25),
+    axis.title.x = element_text(size = 25),   
+    axis.text.x  = element_text(size = 25),   
+    plot.title = element_text(size = 25, face = "bold", hjust = 0.5),
+    legend.position = "none")
+  
+print(Plot_HR)
+ggsave("P:\\3011164.01\\Iris\\Statistics\\Boxplot_HR.png", 
+       plot = Plot_HR,
+       width = 20,
+       height = 20,
+       units = "cm",
+       dpi = 300) 
+```
